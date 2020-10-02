@@ -8,7 +8,7 @@ edition = "2018"
 [features]
 program = ["solana-client-gen/program", "spl-token/program", "serum-common/program"]
 client = ["solana-client-gen/client", "spl-token/default", "serum-common/client", "lazy_static"]
-test = ["rand", "solana-client-gen/client", "spl-token/default"]
+test = ["rand", "solana-client-gen/client", "serum-common-tests", "spl-token/default"]
 strict = []
 default = []
 
@@ -26,3 +26,4 @@ lazy_static = { version = "1.4.0", optional = true }
 
 # Used for testing.
 rand = { version = "0.7.3", optional = true }
+serum-common-tests = { path = "../common/tests", optional = true }
