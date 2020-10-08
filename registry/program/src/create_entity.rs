@@ -93,8 +93,8 @@ struct AccessControlRequest<'a> {
     stake_kind: StakeKind,
 }
 
-struct StateTransitionRequest<'a> {
-    entity: &'a mut Entity,
+struct StateTransitionRequest<'a, 'b> {
+    entity: &'b mut Entity,
     leader: &'a Pubkey,
     capabilities: u32,
     stake_kind: StakeKind,
