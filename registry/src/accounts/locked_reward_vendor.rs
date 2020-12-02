@@ -10,6 +10,7 @@ pub struct LockedRewardVendor {
     pub registrar: Pubkey,
     pub vault: Pubkey,
     pub nonce: u8,
+    pub pool: Pubkey,
     pub pool_token_supply: u64,
     // The position of the reward event associated with this vendor.
     // Used to perform access control on member accounts attempting

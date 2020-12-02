@@ -36,8 +36,8 @@ pub fn handler(
     let depositor_owner_acc_info = next_account_info(acc_infos)?;
     let pool_acc_info = next_account_info(acc_infos)?;
     let pool_token_mint_acc_info = next_account_info(acc_infos)?;
-    let locked_vendor_acc_info = next_account_info(acc_infos)?;
-    let locked_vendor_vault_acc_info = next_account_info(acc_infos)?;
+    let vendor_acc_info = next_account_info(acc_infos)?;
+    let vendor_vault_acc_info = next_account_info(acc_infos)?;
     let token_program_acc_info = next_account_info(acc_infos)?;
     let clock_acc_info = next_account_info(acc_infos)?;
 
@@ -49,24 +49,26 @@ pub fn handler(
         registrar_acc_info,
         pool_acc_info,
         pool_token_mint_acc_info,
-        locked_vendor_acc_info,
+        vendor_acc_info,
+        vendor_vault_acc_info,
         clock_acc_info,
         expiry_ts,
         end_ts,
+        nonce,
     })?;
 
     LockedRewardVendor::unpack_mut(
-        &mut locked_vendor_acc_info.try_borrow_mut_data()?,
-        &mut |locked_vendor: &mut LockedRewardVendor| {
+        &mut vendor_acc_info.try_borrow_mut_data()?,
+        &mut |vendor: &mut LockedRewardVendor| {
             state_transition(StateTransitionRequest {
                 nonce,
                 total,
                 end_ts,
                 expiry_ts,
                 expiry_receiver,
-                locked_vendor,
-                locked_vendor_acc_info,
-                locked_vendor_vault_acc_info,
+                vendor,
+                vendor_acc_info,
+                vendor_vault_acc_info,
                 reward_event_q_acc_info,
                 registrar_acc_info,
                 pool_acc_info,
@@ -92,10 +94,12 @@ fn access_control(req: AccessControlRequest) -> Result<AccessControlResponse, Re
         registrar_acc_info,
         pool_acc_info,
         pool_token_mint_acc_info,
-        locked_vendor_acc_info,
+        vendor_acc_info,
+        vendor_vault_acc_info,
         clock_acc_info,
         expiry_ts,
         end_ts,
+        nonce,
     } = req;
 
     // Authorization: none.
@@ -118,9 +122,20 @@ fn access_control(req: AccessControlRequest) -> Result<AccessControlResponse, Re
     if pt_address != *pool_token_mint_acc_info.key {
         return Err(RegistryErrorCode::InvalidPoolTokenMint)?;
     }
+    // Vault + nonce.
+    let vendor_vault_authority = Pubkey::create_program_address(
+        &[
+            registrar_acc_info.key.as_ref(),
+            vendor_acc_info.key.as_ref(),
+            &[nonce],
+        ],
+        program_id,
+    )
+    .map_err(|_| RegistryErrorCode::InvalidVaultAuthority)?;
+    let _vault = access_control::token(vendor_vault_acc_info, &vendor_vault_authority)?;
 
     // DropLockedReward specific.
-    if LockedRewardVendor::initialized(locked_vendor_acc_info)? {
+    if LockedRewardVendor::initialized(vendor_acc_info)? {
         return Err(RegistryErrorCode::AlreadyInitialized)?;
     }
     if clock.unix_timestamp >= end_ts {
@@ -147,9 +162,9 @@ fn state_transition(req: StateTransitionRequest) -> Result<(), RegistryError> {
         total,
         expiry_ts,
         expiry_receiver,
-        locked_vendor,
-        locked_vendor_acc_info,
-        locked_vendor_vault_acc_info,
+        vendor,
+        vendor_acc_info,
+        vendor_vault_acc_info,
         reward_event_q_acc_info,
         registrar_acc_info,
         pool_acc_info,
@@ -174,14 +189,14 @@ fn state_transition(req: StateTransitionRequest) -> Result<(), RegistryError> {
         from: *depositor_owner_acc_info.key,
         pool: *pool_acc_info.key,
         total,
-        locked_vendor: *locked_vendor_acc_info.key,
+        vendor: *vendor_acc_info.key,
         mint,
     })?;
 
     // Transfer the reward to the vendor.
     invoke_token_transfer(
         depositor_acc_info,
-        locked_vendor_vault_acc_info,
+        vendor_vault_acc_info,
         depositor_owner_acc_info,
         token_program_acc_info,
         &[],
@@ -189,18 +204,19 @@ fn state_transition(req: StateTransitionRequest) -> Result<(), RegistryError> {
     )?;
 
     // Initialize the reward vendor account.
-    locked_vendor.initialized = true;
-    locked_vendor.registrar = *registrar_acc_info.key;
-    locked_vendor.vault = *locked_vendor_vault_acc_info.key;
-    locked_vendor.nonce = nonce;
-    locked_vendor.pool_token_supply = pool_token_mint.supply;
-    locked_vendor.reward_event_q_cursor = cursor;
-    locked_vendor.start_ts = clock.unix_timestamp;
-    locked_vendor.end_ts = end_ts;
-    locked_vendor.expiry_ts = expiry_ts;
-    locked_vendor.expiry_receiver = expiry_receiver;
-    locked_vendor.total = total;
-    locked_vendor.period_count = period_count;
+    vendor.initialized = true;
+    vendor.registrar = *registrar_acc_info.key;
+    vendor.vault = *vendor_vault_acc_info.key;
+    vendor.nonce = nonce;
+    vendor.pool = *pool_acc_info.key;
+    vendor.pool_token_supply = pool_token_mint.supply;
+    vendor.reward_event_q_cursor = cursor;
+    vendor.start_ts = clock.unix_timestamp;
+    vendor.end_ts = end_ts;
+    vendor.expiry_ts = expiry_ts;
+    vendor.expiry_receiver = expiry_receiver;
+    vendor.total = total;
+    vendor.period_count = period_count;
 
     Ok(())
 }
@@ -210,10 +226,12 @@ struct AccessControlRequest<'a, 'b> {
     registrar_acc_info: &'a AccountInfo<'b>,
     pool_acc_info: &'a AccountInfo<'b>,
     pool_token_mint_acc_info: &'a AccountInfo<'b>,
-    locked_vendor_acc_info: &'a AccountInfo<'b>,
+    vendor_acc_info: &'a AccountInfo<'b>,
+    vendor_vault_acc_info: &'a AccountInfo<'b>,
     clock_acc_info: &'a AccountInfo<'b>,
     expiry_ts: i64,
     end_ts: i64,
+    nonce: u8,
 }
 
 struct AccessControlResponse {
@@ -229,9 +247,9 @@ struct StateTransitionRequest<'a, 'b, 'c> {
     period_count: u64,
     expiry_receiver: Pubkey,
     clock: &'c Clock,
-    locked_vendor: &'c mut LockedRewardVendor,
-    locked_vendor_acc_info: &'a AccountInfo<'b>,
-    locked_vendor_vault_acc_info: &'a AccountInfo<'b>,
+    vendor: &'c mut LockedRewardVendor,
+    vendor_acc_info: &'a AccountInfo<'b>,
+    vendor_vault_acc_info: &'a AccountInfo<'b>,
     registrar_acc_info: &'a AccountInfo<'b>,
     reward_event_q_acc_info: &'a AccountInfo<'b>,
     pool_acc_info: &'a AccountInfo<'b>,

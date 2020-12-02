@@ -1,7 +1,7 @@
 use serum_common::pack::Pack;
 use serum_lockup::instruction::LockupInstruction;
 use serum_registry::access_control;
-use serum_registry::accounts::{LockedRewardVendor, Member};
+use serum_registry::accounts::{LockedRewardVendor, Member, Registrar};
 use serum_registry::error::{RegistryError, RegistryErrorCode};
 use solana_program::info;
 use solana_sdk::account_info::{next_account_info, AccountInfo};
@@ -24,7 +24,7 @@ pub fn handler(
     let registrar_acc_info = next_account_info(acc_infos)?;
     let vendor_acc_info = next_account_info(acc_infos)?;
     let vendor_vault_acc_info = next_account_info(acc_infos)?;
-    let vendor_signer_acc_info = next_account_info(acc_infos)?;
+    let vendor_vault_authority_acc_info = next_account_info(acc_infos)?;
     let safe_acc_info = next_account_info(acc_infos)?;
     let lockup_program_acc_info = next_account_info(acc_infos)?;
     let vesting_acc_info = next_account_info(acc_infos)?;
@@ -33,7 +33,10 @@ pub fn handler(
     let rent_acc_info = next_account_info(acc_infos)?;
     let clock_acc_info = next_account_info(acc_infos)?;
 
-    let AccessControlResponse { ref vendor } = access_control(AccessControlRequest {
+    let AccessControlResponse {
+        ref registrar,
+        ref vendor,
+    } = access_control(AccessControlRequest {
         program_id,
         registrar_acc_info,
         member_acc_info,
@@ -49,9 +52,10 @@ pub fn handler(
                 nonce,
                 member,
                 vendor,
+                registrar,
                 registrar_acc_info,
                 vendor_acc_info,
-                vendor_signer_acc_info,
+                vendor_vault_authority_acc_info,
                 safe_acc_info,
                 lockup_program_acc_info,
                 vesting_acc_info,
@@ -83,7 +87,7 @@ fn access_control(req: AccessControlRequest) -> Result<AccessControlResponse, Re
     //                the member account.
 
     // Account validation.
-    let _registrar = access_control::registrar(registrar_acc_info, program_id)?;
+    let registrar = access_control::registrar(registrar_acc_info, program_id)?;
     let member = access_control::member_account(&member_acc_info, registrar_acc_info, program_id)?;
     let vendor =
         access_control::locked_reward_vendor(vendor_acc_info, registrar_acc_info, program_id)?;
@@ -103,7 +107,7 @@ fn access_control(req: AccessControlRequest) -> Result<AccessControlResponse, Re
         return Err(RegistryErrorCode::IneligibleReward)?;
     }
 
-    Ok(AccessControlResponse { vendor })
+    Ok(AccessControlResponse { registrar, vendor })
 }
 
 fn state_transition(req: StateTransitionRequest) -> Result<(), RegistryError> {
@@ -115,7 +119,8 @@ fn state_transition(req: StateTransitionRequest) -> Result<(), RegistryError> {
         vendor,
         safe_acc_info,
         lockup_program_acc_info,
-        vendor_signer_acc_info,
+        vendor_vault_authority_acc_info,
+        registrar,
         registrar_acc_info,
         vendor_acc_info,
         vesting_acc_info,
@@ -127,10 +132,15 @@ fn state_transition(req: StateTransitionRequest) -> Result<(), RegistryError> {
         nonce,
     } = req;
 
-    // Create vesting account.
-    let locked_amount = member
-        .balances
-        .spt_amount
+    // Create vesting account with proportion of the reward.
+    let spt = {
+        if vendor.pool == registrar.pool {
+            member.balances.spt_amount
+        } else {
+            member.balances.spt_mega_amount
+        }
+    };
+    let amount = spt
         .checked_div(vendor.pool_token_supply)
         .unwrap()
         .checked_mul(vendor.total)
@@ -140,7 +150,7 @@ fn state_transition(req: StateTransitionRequest) -> Result<(), RegistryError> {
             beneficiary: member.beneficiary,
             end_ts: vendor.end_ts,
             period_count: vendor.period_count,
-            deposit_amount: locked_amount,
+            deposit_amount: amount,
             nonce,
         };
         let mut data = vec![0u8; instr.size()? as usize];
@@ -150,7 +160,7 @@ fn state_transition(req: StateTransitionRequest) -> Result<(), RegistryError> {
             accounts: vec![
                 AccountMeta::new(*vesting_acc_info.key, false),
                 AccountMeta::new(vendor.vault, false),
-                AccountMeta::new_readonly(*vendor_signer_acc_info.key, true),
+                AccountMeta::new_readonly(*vendor_vault_authority_acc_info.key, true),
                 AccountMeta::new(*vesting_vault_acc_info.key, false),
                 AccountMeta::new_readonly(*safe_acc_info.key, false),
                 AccountMeta::new_readonly(spl_token::ID, false),
@@ -170,7 +180,7 @@ fn state_transition(req: StateTransitionRequest) -> Result<(), RegistryError> {
         &[
             vesting_acc_info.clone(),
             vendor_vault_acc_info.clone(),
-            vendor_signer_acc_info.clone(),
+            vendor_vault_authority_acc_info.clone(),
             vesting_vault_acc_info.clone(),
             safe_acc_info.clone(),
             token_program_acc_info.clone(),
@@ -196,6 +206,7 @@ struct AccessControlRequest<'a, 'b> {
 }
 
 struct AccessControlResponse {
+    registrar: Registrar,
     vendor: LockedRewardVendor,
 }
 
@@ -204,9 +215,10 @@ struct StateTransitionRequest<'a, 'b, 'c> {
     nonce: u8,
     member: &'c mut Member,
     vendor: &'c LockedRewardVendor,
+    registrar: &'c Registrar,
     registrar_acc_info: &'a AccountInfo<'b>,
     vendor_acc_info: &'a AccountInfo<'b>,
-    vendor_signer_acc_info: &'a AccountInfo<'b>,
+    vendor_vault_authority_acc_info: &'a AccountInfo<'b>,
     safe_acc_info: &'a AccountInfo<'b>,
     lockup_program_acc_info: &'a AccountInfo<'b>,
     vesting_acc_info: &'a AccountInfo<'b>,
