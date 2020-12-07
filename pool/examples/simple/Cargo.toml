@@ -11,7 +11,7 @@ default = []
 
 [dependencies]
 solana-program = "1.4.14"
-serum-pool = { version = "0.1.0", path = "../..", default-features = false }
+serum-pool = { version = "0.1.0", path = "../.." }
 
 [lib]
 name = "serum_pool_examples_simple"
