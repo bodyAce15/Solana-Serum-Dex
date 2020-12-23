@@ -49,7 +49,7 @@ fn access_control(req: AccessControlRequest) -> Result<(), RewardsError> {
     } = req;
 
     let instance = access_control::instance(instance_acc_info, program_id)?;
-    access_control::governance(program_id, instance_authority_acc_info, &instance)?;
+    access_control::governance(instance_authority_acc_info, &instance)?;
 
     Ok(())
 }
